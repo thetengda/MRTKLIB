@@ -531,6 +531,14 @@ static int needs_spp_seed(const rtk_t* rtk) {
     }
     return !rtk->opt.dynamics || position_variance(rtk) > VAR_POS;
 }
+/* Keep a zero velocity component active under the legacy x[i] != 0 filter. */
+static void init_velocity(rtk_t* rtk) {
+    for (int i = 3; i < 6; i++) {
+        const double vel = rtk->sol.rr[i];
+        initx(rtk, vel == 0.0 ? 1E-6 : vel, VAR_VEL, i);
+    }
+}
+
 /* temporal update of position/velocity/acceleration -------------------------*/
 static void udpos(rtk_t* rtk, double tt) {
     double *F, *P, *FP, *x, *xp, pos[3], Q[9] = {0}, Qv[9], var = 0.0;
@@ -551,9 +559,7 @@ static void udpos(rtk_t* rtk, double tt) {
             initx(rtk, rtk->sol.rr[i], VAR_POS, i);
         }
         if (rtk->opt.dynamics) {
-            for (i = 3; i < 6; i++) {
-                initx(rtk, rtk->sol.rr[i], VAR_VEL, i);
-            }
+            init_velocity(rtk);
             for (i = 6; i < 9; i++) {
                 initx(rtk, 1E-6, VAR_ACC, i);
             }
@@ -579,9 +585,7 @@ static void udpos(rtk_t* rtk, double tt) {
         for (i = 0; i < 3; i++) {
             initx(rtk, rtk->sol.rr[i], VAR_POS, i);
         }
-        for (i = 3; i < 6; i++) {
-            initx(rtk, rtk->sol.rr[i], VAR_VEL, i);
-        }
+        init_velocity(rtk);
         for (i = 6; i < 9; i++) {
             initx(rtk, 1E-6, VAR_ACC, i);
         }
