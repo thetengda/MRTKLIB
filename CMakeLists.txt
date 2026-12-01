@@ -499,6 +499,13 @@ target_link_libraries(utest_rtk_holdamb PRIVATE mrtklib)
 add_test(NAME utest_rtk_holdamb COMMAND utest_rtk_holdamb)
 set_tests_properties(utest_rtk_holdamb PROPERTIES LABELS "utest")
 
+# Rejected rover SPP must not initialize or reset relative RTK.
+add_executable(utest_rtk_spp_seed ${_UTEST_DIR}/utest_rtk_spp_seed.c)
+target_compile_options(utest_rtk_spp_seed PRIVATE -std=c11)
+target_link_libraries(utest_rtk_spp_seed PRIVATE mrtklib)
+add_test(NAME utest_rtk_spp_seed COMMAND utest_rtk_spp_seed)
+set_tests_properties(utest_rtk_spp_seed PROPERTIES LABELS "utest")
+
 # NavIC L5-only SPP group delay with the nominal S/L5 ratio (#384). Includes
 # mrtk_spp.c to reach the private prange().
 add_executable(utest_navic_l5_tgd ${_UTEST_DIR}/utest_navic_l5_tgd.c)

@@ -509,6 +509,28 @@ static int selsat(const obsd_t* obs, double* azel, int nu, int nr, const prcopt_
     }
     return k;
 }
+/* Position variance used by both seed admission and the dynamic reset. */
+static double position_variance(const rtk_t* rtk) {
+    double var = 0.0;
+    for (int i = 0; i < 3; i++) {
+        var += rtk->P[i + i * rtk->nx];
+    }
+    return var / 3.0;
+}
+
+/* Match the branches in udpos() that would copy the current SPP into x. */
+static int needs_spp_seed(const rtk_t* rtk) {
+    if (rtk->opt.mode == PMODE_FIXED) {
+        return 0; /* user-supplied position, not an SPP seed */
+    }
+    if (norm(rtk->x, 3) <= 0.0) {
+        return 1;
+    }
+    if (rtk->opt.mode == PMODE_STATIC) {
+        return 0;
+    }
+    return !rtk->opt.dynamics || position_variance(rtk) > VAR_POS;
+}
 /* temporal update of position/velocity/acceleration -------------------------*/
 static void udpos(rtk_t* rtk, double tt) {
     double *F, *P, *FP, *x, *xp, pos[3], Q[9] = {0}, Qv[9], var = 0.0;
@@ -550,10 +572,7 @@ static void udpos(rtk_t* rtk, double tt) {
         return;
     }
     /* check variance of estimated position */
-    for (i = 0; i < 3; i++) {
-        var += rtk->P[i + i * rtk->nx];
-    }
-    var /= 3.0;
+    var = position_variance(rtk);
 
     if (var > VAR_POS) {
         /* reset position with large variance */
@@ -2709,6 +2728,8 @@ extern int rtkpos(mrtk_ctx_t* ctx, rtk_t* rtk, const obsd_t* obs, int n, nav_t* 
     gtime_t time;
     int i, nu, nr[2] = {0};
     char msg[128] = "";
+    const int relative = opt->mode >= PMODE_DGPS && opt->mode <= PMODE_FIXED;
+    int spp_ok;
 
     trace(ctx, 3, "rtkpos  : time=%s n=%d\n", time_str(obs[0].time, 3), n);
 
@@ -2778,10 +2799,22 @@ extern int rtkpos(mrtk_ctx_t* ctx, rtk_t* rtk, const obsd_t* obs, int n, nav_t* 
                 }
             }
         }
-        if (!pntpos(ctx, obs, nu, nav, &sppopt, &rtk->sol, NULL, rtk->ssat, msg)) {
+        /* pntpos can write the least-squares candidate before rejecting it.
+         * Only normal relative RTK changes its seed policy here. */
+        sol_t candidate = rtk->sol;
+        spp_ok = pntpos(ctx, obs, nu, nav, &sppopt, relative ? &candidate : &rtk->sol, NULL, rtk->ssat, msg);
+        if (relative) {
+            if (spp_ok) {
+                rtk->sol = candidate;
+            } else {
+                rtk->sol.time = obs[0].time;
+                rtk->sol.stat = SOLQ_NONE;
+            }
+        }
+        if (!spp_ok) {
             errmsg(rtk, "point pos error (%s)\n", msg);
 
-            if (!rtk->opt.dynamics) {
+            if (!relative && !rtk->opt.dynamics) {
                 trace(ctx, 4, "obs=\n");
                 traceobs(ctx, 4, obs, n);
                 outsolstat(rtk);
@@ -2791,6 +2824,12 @@ extern int rtkpos(mrtk_ctx_t* ctx, rtk_t* rtk, const obsd_t* obs, int n, nav_t* 
     }
     if (time.time != 0) {
         rtk->tt = timediff(rtk->sol.time, time);
+    }
+
+    if (relative && !spp_ok && (!opt->dynamics || needs_spp_seed(rtk))) {
+        errmsg(rtk, "RTK position initialization deferred: no valid SPP seed\n");
+        outsolstat(rtk);
+        return 0;
     }
 
     /* single point positioning */
